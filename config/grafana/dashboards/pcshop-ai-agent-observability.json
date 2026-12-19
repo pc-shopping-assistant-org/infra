@@ -1,0 +1,363 @@
+{
+  "uid": "pcshop-ai-agent-observability",
+  "title": "PC Shopping - AI Agent Observability (Tokens & Context)",
+  "description": "Token usage, context window utilization, repair overhead, estimated prompt breakdown, and LLM call latency for ai-service.",
+  "tags": ["pcshop", "ai", "llm", "observability"],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "time": {"from": "now-1h", "to": "now"},
+  "refresh": "15s",
+  "templating": {
+    "list": [
+      {
+        "name": "provider",
+        "label": "Provider",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "query": "label_values(ai_llm_calls_total, provider)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "current": {"text": "All", "value": "$__all"}
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "query": "label_values(ai_llm_calls_total{provider=~\"$provider\"}, model)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "current": {"text": "All", "value": "$__all"}
+      },
+      {
+        "name": "operation",
+        "label": "Operation",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "query": "label_values(ai_llm_calls_total{provider=~\"$provider\", model=~\"$model\"}, operation)",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "refresh": 2,
+        "current": {"text": "All", "value": "$__all"}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total Reported Tokens (Window)",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum(increase(ai_llm_tokens_total{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\", token_type=\"total\"}[$__range]))",
+        "legendFormat": "Total Tokens"
+      }],
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "0"}}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Repair Loop Token Share",
+      "description": "Percentage of total reported tokens consumed inside ReAct repair calls.",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum(increase(ai_llm_repair_tokens_total{provider=~\"$provider\", model=~\"$model\", token_type=\"total\"}[$__range])) / clamp_min(sum(increase(ai_llm_tokens_total{provider=~\"$provider\", model=~\"$model\", token_type=\"total\"}[$__range])), 1)",
+        "legendFormat": "Repair Share"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "0%",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 0.15},
+              {"color": "red", "value": 0.3}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Context Overflow Events",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum(increase(ai_llm_context_overflow_total{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[$__range]))",
+        "legendFormat": "Overflows"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Calls Missing Provider Usage",
+      "description": "Completed LLM calls where provider omitted or partially reported token usage (never coerced to 0).",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum(increase(ai_llm_usage_missing_total{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[$__range]))",
+        "legendFormat": "Missing Usage"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 1}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Token Rate by Provider, Model & Type (tokens/s)",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (provider, model, token_type) (rate(ai_llm_tokens_total{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\", token_type=~\"input|output|total\"}[5m]))",
+        "legendFormat": "{{provider}}/{{model}} ({{token_type}})"
+      }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Token Consumption by Operation (5m increase)",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (operation, token_type) (increase(ai_llm_tokens_total{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\", token_type=~\"input|output\"}[5m]))",
+        "legendFormat": "{{operation}} ({{token_type}})"
+      }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Tokens per Model Call (p50 & p95)",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le, model, token_type) (rate(ai_llm_tokens_per_call_bucket{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\", token_type=~\"input|output|total\"}[5m])))",
+          "legendFormat": "{{model}} {{token_type}} p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, model, token_type) (rate(ai_llm_tokens_per_call_bucket{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\", token_type=~\"input|output|total\"}[5m])))",
+          "legendFormat": "{{model}} {{token_type}} p95"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Tokens per Agent Run (p50 & p95)",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le, model, token_type) (rate(ai_agent_run_tokens_bucket{provider=~\"$provider\", model=~\"$model\", token_type=~\"input|output|total\"}[5m])))",
+          "legendFormat": "{{model}} {{token_type}} p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, model, token_type) (rate(ai_agent_run_tokens_bucket{provider=~\"$provider\", model=~\"$model\", token_type=~\"input|output|total\"}[5m])))",
+          "legendFormat": "{{model}} {{token_type}} p95"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Peak Input Tokens per Run (p50 & p95)",
+      "gridPos": {"x": 0, "y": 20, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le, provider, model) (rate(ai_agent_run_peak_input_tokens_bucket{provider=~\"$provider\", model=~\"$model\"}[5m])))",
+          "legendFormat": "{{provider}}/{{model}} peak p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, provider, model) (rate(ai_agent_run_peak_input_tokens_bucket{provider=~\"$provider\", model=~\"$model\"}[5m])))",
+          "legendFormat": "{{provider}}/{{model}} peak p95"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Context Window Utilization Ratio (p95)",
+      "description": "Ratio of reported input_tokens to model context_window. Thresholds: 70% warning, 85% critical.",
+      "gridPos": {"x": 12, "y": 20, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, provider, model, operation) (rate(ai_llm_context_utilization_ratio_bucket{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[5m])))",
+          "legendFormat": "call p95 {{provider}}/{{model}} ({{operation}})"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, provider, model) (rate(ai_agent_run_context_utilization_ratio_bucket{provider=~\"$provider\", model=~\"$model\"}[5m])))",
+          "legendFormat": "run peak p95 {{provider}}/{{model}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 0.7},
+              {"color": "red", "value": 0.85}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "LLM Call Latency (p50 & p95 ms)",
+      "gridPos": {"x": 0, "y": 28, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le, provider, model, operation) (rate(ai_llm_call_duration_ms_bucket{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[5m])))",
+          "legendFormat": "{{model}} ({{operation}}) p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, provider, model, operation) (rate(ai_llm_call_duration_ms_bucket{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[5m])))",
+          "legendFormat": "{{model}} ({{operation}}) p95"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Model Calls per Run & Repair Loop Tokens",
+      "gridPos": {"x": 12, "y": 28, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, provider, model) (rate(ai_agent_run_model_calls_bucket{provider=~\"$provider\", model=~\"$model\"}[5m])))",
+          "legendFormat": "{{model}} calls/run p95"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (provider, model, is_repair, outcome) (rate(ai_llm_calls_total{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[5m]))",
+          "legendFormat": "{{model}} calls/s (repair={{is_repair}}, {{outcome}})"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (provider, model) (rate(ai_llm_repair_tokens_total{provider=~\"$provider\", model=~\"$model\", token_type=\"total\"}[5m]))",
+          "legendFormat": "{{model}} repair tokens/s"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Estimated Input Token Breakdown by Section (Tokenizer Estimate, Separate from Actual Usage)",
+      "description": "Average tokenizer-estimated input tokens per logical prompt section (system_prompt, tool_schema, requirement_state, conversation_history, tool_observations, repair_feedback).",
+      "gridPos": {"x": 0, "y": 36, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{
+        "refId": "A",
+        "expr": "sum by (section) (rate(ai_llm_estimated_input_tokens_sum{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[5m])) / clamp_min(sum by (section) (rate(ai_llm_estimated_input_tokens_count{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[5m])), 1e-9)",
+        "legendFormat": "{{section}} (est. avg)"
+      }]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Context Overflows & Missing Usage Events (5m increase)",
+      "gridPos": {"x": 12, "y": 36, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (provider, model, stage) (increase(ai_llm_context_overflow_total{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[5m]))",
+          "legendFormat": "overflow {{model}} ({{stage}})"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (provider, model, reason) (increase(ai_llm_usage_missing_total{provider=~\"$provider\", model=~\"$model\", operation=~\"$operation\"}[5m]))",
+          "legendFormat": "usage_missing {{model}} ({{reason}})"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Recent Agent Run Usage Summaries (Loki)",
+      "description": "PII-safe run.usage_summary and llm.context_overflow logs. Click trace_id to open Tempo span attributes.",
+      "gridPos": {"x": 0, "y": 44, "w": 12, "h": 9},
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [{
+        "refId": "A",
+        "expr": "{service_name=\"ai-service\"} | event=~\"run.usage_summary|llm.context_overflow\"",
+        "queryType": "range"
+      }]
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "LLM & Agent Traces (Tempo — Inspect gen_ai.* & ai.tokens.* Attributes)",
+      "gridPos": {"x": 12, "y": 44, "w": 12, "h": 9},
+      "datasource": {"type": "tempo", "uid": "tempo"},
+      "targets": [{
+        "refId": "A",
+        "queryType": "traceql",
+        "query": "{ resource.service.name = \"ai-service\" && span.ai.operation != \"\" }",
+        "limit": 20,
+        "tableType": "traces"
+      }]
+    }
+  ]
+}

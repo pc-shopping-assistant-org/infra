@@ -234,6 +234,37 @@ class ComposeContracts(unittest.TestCase):
         })
         self.assertEqual(services["identity-service"]["environment"]["JWT_PRIVATE_KEY"], "test-private-key")
 
+    def test_grafana_agent_observability_dashboard_is_valid_and_low_cardinality(self):
+        dashboard_path = ROOT / "config/grafana/dashboards/pcshop-ai-agent-observability.json"
+        self.assertTrue(dashboard_path.is_file())
+        dashboard = json.loads(dashboard_path.read_text(encoding="utf-8"))
+        self.assertEqual(dashboard["uid"], "pcshop-ai-agent-observability")
+        var_names = {var["name"] for var in dashboard["templating"]["list"]}
+        self.assertEqual(var_names, {"provider", "model", "operation"})
+        exprs = [
+            target["expr"]
+            for panel in dashboard["panels"]
+            for target in panel.get("targets", [])
+            if "expr" in target
+        ]
+        joined = "\n".join(exprs)
+        for metric in (
+            "ai_llm_tokens_total",
+            "ai_llm_tokens_per_call_bucket",
+            "ai_agent_run_tokens_bucket",
+            "ai_agent_run_peak_input_tokens_bucket",
+            "ai_llm_context_utilization_ratio_bucket",
+            "ai_llm_context_overflow_total",
+            "ai_llm_repair_tokens_total",
+            "ai_llm_usage_missing_total",
+            "ai_llm_estimated_input_tokens_sum",
+            "ai_llm_call_duration_ms_bucket",
+            "ai_agent_run_model_calls_bucket",
+        ):
+            self.assertIn(metric, joined)
+        for forbidden in ("run_id=", "conversation_id="):
+            self.assertNotIn(forbidden, joined)
+
 
 if __name__ == "__main__":
     unittest.main()
