@@ -46,6 +46,45 @@ class ReleaseVersion(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_set_updates_only_requested_service_and_is_idempotent(self):
+        initial = "# Comment kept\n[images]\nbackend = \"1.0.2\"\nai = \"1.0.6\"\nweb = \"1.0.2\"\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "release.toml"
+            path.write_text(initial)
+
+            first = subprocess.run(
+                ["python3", str(SCRIPT), str(path), "--set", "ai", "1.0.7"],
+                text=True, capture_output=True, timeout=5,
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(first.stdout.strip(), "changed=true")
+            updated = path.read_text()
+            self.assertEqual(
+                updated,
+                "# Comment kept\n[images]\nbackend = \"1.0.2\"\nai = \"1.0.7\"\nweb = \"1.0.2\"\n",
+            )
+
+            second = subprocess.run(
+                ["python3", str(SCRIPT), str(path), "--set", "ai", "1.0.7"],
+                text=True, capture_output=True, timeout=5,
+            )
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertEqual(second.stdout.strip(), "changed=false")
+
+    def test_set_rejects_invalid_service_or_tag_without_modifying_file(self):
+        initial = "[images]\nbackend = \"1.0.2\"\nai = \"1.0.6\"\nweb = \"1.0.2\"\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "release.toml"
+            path.write_text(initial)
+            for service, tag in (("unknown", "1.0.7"), ("ai", "latest"), ("web", "v1.0.3")):
+                with self.subTest(service=service, tag=tag):
+                    result = subprocess.run(
+                        ["python3", str(SCRIPT), str(path), "--set", service, tag],
+                        text=True, capture_output=True, timeout=5,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(path.read_text(), initial)
+
 
 if __name__ == "__main__":
     unittest.main()
