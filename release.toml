@@ -1,5 +1,5 @@
 # Public deployment selection. Application repositories publish these tags to GHCR.
 [images]
 backend = "sha-8dbe71c7e21689200854d47524b1f6eac79c8989"
-ai = "sha-82b05b021208adeb373f996c1ae914e7ef6396ed"
+ai = "sha-cf11a9ed15c7fe5f025d67e7b2e45fefbc6c0102"
 web = "sha-ee051587238fbe61071a7316f6bf8a1d89006dd0"
