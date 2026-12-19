@@ -1,0 +1,156 @@
+name: Bump release image tag
+
+on:
+  repository_dispatch:
+    types: [bump-image]
+  workflow_dispatch:
+    inputs:
+      service:
+        description: Service key in release.toml
+        required: true
+        type: choice
+        options:
+          - ai
+          - web
+          - backend
+      tag:
+        description: Published image version tag (e.g. 1.0.7)
+        required: true
+        type: string
+      target_branch:
+        description: Target infra release branch
+        required: false
+        default: release/production
+        type: string
+
+concurrency:
+  group: infra-bump-${{ github.event.client_payload.service || inputs.service || 'default' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    name: Update release.toml and trigger deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Resolve bump parameters
+        id: params
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_SERVICE: ${{ github.event.client_payload.service }}
+          DISPATCH_TAG: ${{ github.event.client_payload.tag }}
+          DISPATCH_BRANCH: ${{ github.event.client_payload.target_branch }}
+          DISPATCH_SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
+          DISPATCH_SOURCE_SHA: ${{ github.event.client_payload.source_sha }}
+          INPUT_SERVICE: ${{ inputs.service }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_BRANCH: ${{ inputs.target_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "repository_dispatch" ]]; then
+            service="$DISPATCH_SERVICE"
+            tag="$DISPATCH_TAG"
+            target_branch="${DISPATCH_BRANCH:-release/production}"
+            source_repo="$DISPATCH_SOURCE_REPO"
+            source_sha="$DISPATCH_SOURCE_SHA"
+          else
+            service="$INPUT_SERVICE"
+            tag="$INPUT_TAG"
+            target_branch="${INPUT_BRANCH:-release/production}"
+            source_repo=""
+            source_sha=""
+          fi
+          [[ "$service" =~ ^(backend|ai|web)$ ]] || { echo "Invalid service: $service" >&2; exit 2; }
+          [[ "$tag" =~ ^((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?|sha-[0-9a-f]{40})$ ]] || { echo "Invalid tag: $tag" >&2; exit 2; }
+          [[ "$target_branch" =~ ^release/[a-zA-Z0-9._-]+$ ]] || { echo "Invalid target branch: $target_branch" >&2; exit 2; }
+          {
+            echo "service=$service"
+            echo "tag=$tag"
+            echo "target_branch=$target_branch"
+            echo "source_repo=$source_repo"
+            echo "source_sha=$source_sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check GitHub App secrets
+        shell: bash
+        env:
+          INFRA_RELEASE_APP_ID: ${{ secrets.INFRA_RELEASE_APP_ID }}
+          INFRA_RELEASE_APP_PRIVATE_KEY: ${{ secrets.INFRA_RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${INFRA_RELEASE_APP_ID:?Configure org secret INFRA_RELEASE_APP_ID for the infra release GitHub App}"
+          : "${INFRA_RELEASE_APP_PRIVATE_KEY:?Configure org secret INFRA_RELEASE_APP_PRIVATE_KEY for the infra release GitHub App}"
+
+      - name: Create infra GitHub App token
+        id: app_token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.INFRA_RELEASE_APP_ID }}
+          private-key: ${{ secrets.INFRA_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: infra
+
+      - name: Check out updater script from default branch
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/release_images.py
+          sparse-checkout-cone-mode: false
+
+      - name: Check out target release branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.params.outputs.target_branch }}
+          path: target
+          token: ${{ steps.app_token.outputs.token }}
+          fetch-depth: 1
+
+      - name: Update release.toml and push
+        shell: bash
+        env:
+          SERVICE: ${{ steps.params.outputs.service }}
+          TAG: ${{ steps.params.outputs.tag }}
+          TARGET_BRANCH: ${{ steps.params.outputs.target_branch }}
+          SOURCE_REPO: ${{ steps.params.outputs.source_repo }}
+          SOURCE_SHA: ${{ steps.params.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          git -C target config user.name 'github-actions[bot]'
+          git -C target config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          for attempt in 1 2 3; do
+            if [[ "$attempt" -gt 1 ]]; then
+              git -C target fetch origin "$TARGET_BRANCH"
+              git -C target reset --hard "origin/$TARGET_BRANCH"
+            fi
+
+            result=$(python3 scripts/release_images.py target/release.toml --set "$SERVICE" "$TAG")
+            python3 target/scripts/release_images.py target/release.toml
+
+            if [[ "$result" == "changed=false" ]]; then
+              echo "release.toml on $TARGET_BRANCH already pins $SERVICE=$TAG; nothing to push."
+              exit 0
+            fi
+
+            git -C target add release.toml
+            if [[ -n "$SOURCE_REPO" && -n "$SOURCE_SHA" ]]; then
+              git -C target commit -m "chore(release): bump $SERVICE image to $TAG" -m "Triggered by ${SOURCE_REPO}@${SOURCE_SHA}"
+            else
+              git -C target commit -m "chore(release): bump $SERVICE image to $TAG"
+            fi
+
+            if git -C target push origin "HEAD:refs/heads/$TARGET_BRANCH"; then
+              echo "Pushed $SERVICE=$TAG to $TARGET_BRANCH; release.yml will now deploy."
+              exit 0
+            fi
+
+            echo "Push raced with another release update (attempt $attempt/3); retrying..." >&2
+            sleep 2
+          done
+
+          echo "Failed to push $SERVICE=$TAG to $TARGET_BRANCH after 3 attempts" >&2
+          exit 1

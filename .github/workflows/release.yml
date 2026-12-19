@@ -1,4 +1,4 @@
-name: Verify and deploy infrastructure
+name: Verify and deploy stack
 
 on:
   push:
@@ -9,12 +9,11 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: infra-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/release' }}
-
 jobs:
   verify:
+    concurrency:
+      group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -25,12 +24,16 @@ jobs:
       - name: Validate profiles and release behavior without starting containers
         run: |
           python3 -m unittest discover -s tests -v
-          bash -n compose.sh scripts/deploy-release.sh config/postgres/init-databases.sh
+          bash -n compose.sh scripts/deploy.sh scripts/seed-prod.sh scripts/deploy-release.sh config/postgres/init-databases.sh
+          python3 scripts/release_images.py release.toml
 
   deploy:
     needs: verify
+    concurrency:
+      group: infra-production-deploy
+      cancel-in-progress: false
     if: >-
-      github.ref == 'refs/heads/release' &&
+      startsWith(github.ref, 'refs/heads/release/') &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -46,11 +49,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Upload config and update infrastructure without touching application images
+      - name: Upload config and deploy dependencies and application images
         shell: bash
         run: |
           set -euo pipefail
-          latest_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/release" --jq .sha)
+          latest_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
           if [[ "$latest_sha" != "$GITHUB_SHA" ]]; then
             echo 'Skip superseded infra release; branch head has changed'
             exit 0
@@ -71,12 +74,15 @@ jobs:
           ssh_options=(-i "$key_file" -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o "UserKnownHostsFile=$hosts_file")
           destination="$SSH_USER@$SSH_HOST"
           stage="$DEPLOY_PATH/.incoming/$INFRA_REVISION"
+          # Paths/tags are validated locally before passing them to the remote shell.
+          # shellcheck disable=SC2029
           ssh "${ssh_options[@]}" "$destination" "mkdir -p -- '$stage'"
           rsync -az --exclude='.git/' --exclude='.env*' --exclude='.release.env*' \
             --exclude='.deploy.lock' --exclude='.incoming/' --exclude='backups/' \
             --exclude='__pycache__/' \
             -e "ssh -i $key_file -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts_file" \
             ./ "$destination:$stage/"
+          # shellcheck disable=SC2029
           ssh "${ssh_options[@]}" "$destination" "bash -s -- '$DEPLOY_PATH' '$stage'" <<'REMOTE'
           set -euo pipefail
           root=$1
@@ -84,9 +90,9 @@ jobs:
           exec 9>"$root/.deploy.lock"
           flock -w 600 9
           test -f "$root/.env.docker"
-          docker compose --env-file "$root/.env.docker" -f "$stage/compose.yaml" config --quiet
+          python3 "$stage/scripts/release_images.py" "$stage/release.toml"
+          docker compose --env-file "$root/.env.docker" -f "$stage/compose.yaml" --profile apps config --quiet
           cp -a "$stage/." "$root/"
           cd -- "$root"
-          ./compose.sh pull
-          ./compose.sh up -d --wait --wait-timeout 300
+          DEPLOY_LOCK_HELD=1 bash scripts/deploy-release.sh
           REMOTE
