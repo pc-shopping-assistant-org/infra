@@ -1,7 +1,7 @@
 # Active LLM models mounted into ai-service at /etc/ai-service/models.yaml.
 # Keep secrets in infra/.env.docker and reference them via *_env fields only.
 
-default_model: gemini-2.5-flash
+default_model: gemini-3.1-flash-lite
 
 models:
   - id: gemini-2.5-flash
