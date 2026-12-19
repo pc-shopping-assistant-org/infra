@@ -11,6 +11,19 @@ if [[ "${DEPLOY_LOCK_HELD:-0}" != 1 ]]; then
   flock -w "${DEPLOY_LOCK_TIMEOUT_SECONDS:-600}" 9
 fi
 
+# Registry/DNS lookups can fail transiently on the server; both calls below run
+# before any service is changed, so retrying them is safe. A persistent failure
+# still aborts the release.
+retry_registry() {
+  local attempts=${DEPLOY_REGISTRY_ATTEMPTS:-4} delay=${DEPLOY_REGISTRY_RETRY_SECONDS:-10} attempt=1
+  until "$@"; do
+    (( attempt < attempts )) || { echo "Registry call failed after $attempts attempts: $*" >&2; return 1; }
+    echo "Registry call failed (attempt $attempt/$attempts); retrying in ${delay}s" >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+  done
+}
+
 # Validated file values override ambient shell variables and .env.docker defaults.
 pins=$(python3 scripts/release_images.py release.toml)
 while IFS='=' read -r key value; do
@@ -30,12 +43,12 @@ print("\n".join(sorted({services[name]["image"] for name in sys.argv[1:]})))
 ' "${application_services[@]}")
 while IFS= read -r image; do
   echo "Checking $image"
-  docker manifest inspect "$image" >/dev/null
+  retry_registry docker manifest inspect "$image" >/dev/null
 done <<< "$images"
 # Capture only this stack's old app images; never prune unrelated server images.
 old_image_ids=$("${apps[@]}" images -q "${application_services[@]}" | sort -u)
 # Pull validates platform availability too, before changing running services.
-"${apps[@]}" pull
+retry_registry "${apps[@]}" pull
 "${base[@]}" up -d --wait --wait-timeout "$wait_seconds"
 "${apps[@]}" run --rm --no-deps catalog-seed
 "${apps[@]}" up -d --wait --wait-timeout "$wait_seconds" "${backend_services[@]}"
