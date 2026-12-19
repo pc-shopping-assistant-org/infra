@@ -43,6 +43,10 @@ for ((i=0; i<${#args[@]}; i++)); do
   if [[ "${args[i]}" == --env-file && ! -f "${args[i+1]}" ]]; then exit 99; fi
 done
 if [[ -n "${TEST_FAIL_ON:-}" && " $* " == *" $TEST_FAIL_ON "* ]]; then exit 1; fi
+if [[ -n "${TEST_FLAKY_ON:-}" && " $* " == *" $TEST_FLAKY_ON "* ]]; then
+  count=$(grep -c -- "$TEST_FLAKY_ON" "$TEST_DOCKER_LOG")
+  if (( count <= ${TEST_FLAKY_FAILURES:-0} )); then echo "lookup ghcr.io: no such host" >&2; exit 1; fi
+fi
 if [[ " $* " == *" config --format json "* ]]; then
   if [[ -n "${TEST_EXPECTED_TAG:-}" && "$BACKEND_IMAGE_TAG" != "$TEST_EXPECTED_TAG" ]]; then exit 98; fi
   cat "$TEST_COMPOSE_CONFIG"
@@ -57,7 +61,7 @@ exit 0
 ''')
         docker.chmod(0o755)
 
-    def release(self, *tags, fail_on="", locked=False, first_deploy=False, ambient_tag=""):
+    def release(self, *tags, fail_on="", locked=False, first_deploy=False, ambient_tag="", flaky_on="", flaky_failures=0):
         if tags:
             values = (tags[0], tags[1] if len(tags) > 1 else tags[0],
                       tags[2] if len(tags) > 2 else tags[0])
@@ -79,7 +83,9 @@ exit 0
                  "TEST_COMPOSE_CONFIG": str(self.root / "compose-config.json"),
                  "BACKEND_IMAGE_TAG": ambient_tag,
                  "TEST_EXPECTED_TAG": tags[0] if ambient_tag else "",
-                 "TEST_FIRST_DEPLOY": "1" if first_deploy else "0"},
+                 "TEST_FIRST_DEPLOY": "1" if first_deploy else "0",
+                 "TEST_FLAKY_ON": flaky_on, "TEST_FLAKY_FAILURES": str(flaky_failures),
+                 "DEPLOY_REGISTRY_RETRY_SECONDS": "0"},
             text=True, capture_output=True, check=False, timeout=5,
         )
 
@@ -130,6 +136,22 @@ exit 0
                 if failure != "--no-deps --wait":
                     self.assertNotIn("up -d --no-deps", (self.root / "calls").read_text())
                 self.assertNotIn("image rm", (self.root / "calls").read_text())
+
+    def test_transient_registry_failures_are_retried_before_any_change(self):
+        for flaky in ("manifest", "pull"):
+            with self.subTest(flaky=flaky):
+                (self.root / "calls").unlink(missing_ok=True)
+                result = self.release(VERSION, flaky_on=flaky, flaky_failures=2)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("retrying", result.stderr)
+
+    def test_persistent_registry_failure_stops_after_bounded_attempts(self):
+        result = self.release(VERSION, flaky_on="manifest", flaky_failures=99)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("after 4 attempts", result.stderr)
+        calls = (self.root / "calls").read_text()
+        self.assertEqual(calls.count("manifest inspect"), 4)
+        self.assertNotIn("up -d", calls)
 
     def test_all_application_versions_are_checked_before_pull_or_any_start(self):
         result = self.release(VERSION)
