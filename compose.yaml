@@ -495,7 +495,10 @@ services:
         condition: service_started
       identity-service:
         condition: service_started
-    environment: *ai-env
+    environment:
+      <<: *ai-env
+      AI_WEB_SEARCH_PROVIDER: ${AI_WEB_SEARCH_PROVIDER:-duckduckgo}
+      AI_TAVILY_API_KEY: ${AI_TAVILY_API_KEY:-}
     volumes:
       - ai-model-cache:/var/cache/ai-service/huggingface
       - ./config/ai-models.yaml:/etc/ai-service/models.yaml:ro
