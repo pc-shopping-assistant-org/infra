@@ -2,4 +2,4 @@
 [images]
 backend = "sha-77cf9f049f14c84466b69802bc7170f303375ab3"
 ai = "sha-abddd97c93cc52b79288a02059a1ae47312f4889"
-web = "sha-806942ee59b205b703f1347f53e92dfb6ca11d7a"
+web = "1.0.2"
