@@ -25,6 +25,11 @@ VALID_SERVICES = {
 
 
 class DeploymentPreflight(unittest.TestCase):
+    def test_gpt_key_without_other_providers(self):
+        services = copy.deepcopy(VALID_SERVICES)
+        services["ai-service"]["environment"].update(AI_GEMINI_API_KEY="", AI_GPT_API_KEY="test-gpt")
+        self.assertEqual(deploy.deployment_errors(services), [])
+
     def test_bootstrap_does_not_require_category_mapping(self):
         services = copy.deepcopy(VALID_SERVICES)
         services["ai-service"]["environment"]["AI_HARDWARE_CATALOG_MAPPING"] = ""

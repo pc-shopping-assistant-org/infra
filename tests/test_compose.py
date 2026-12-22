@@ -50,6 +50,13 @@ def render(profile=None, overrides=None):
 
 
 class ComposeContracts(unittest.TestCase):
+    def test_gpt_key_is_independent_of_ollama(self):
+        result = render("apps", {"AI_GPT_API_KEY": "test-gpt", "AI_OPENAI_API_KEY": "test-local"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = json.loads(result.stdout)["services"]["ai-service"]["environment"]
+        self.assertEqual(env["AI_GPT_API_KEY"], "test-gpt")
+        self.assertEqual(env["AI_OPENAI_API_KEY"], "test-local")
+
     def test_ai_request_timeout_uses_the_global_runtime_configuration(self):
         for expected, overrides in (("60", {}), ("90", {"AI_REQUEST_TIMEOUT_SECONDS": "90"})):
             with self.subTest(timeout=expected):
