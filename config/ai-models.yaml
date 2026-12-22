@@ -30,6 +30,17 @@ models:
       supported_modes: [minimal, low, medium, high]
       default_mode: low
 
+  # OpenAI schedules retirement of this model on 2027-01-14.
+  - id: gpt-4.1-mini
+    label: "GPT-4.1 Mini"
+    provider: openai
+    model_name: gpt-4.1-mini
+    base_url: https://api.openai.com/v1
+    api_key_env: AI_GPT_API_KEY
+    max_output_tokens: 4096
+    context_window: 1047576
+    timeout_seconds: 60
+
   - id: qwen3.5-9b-ollama
     label: "Qwen 3.5 9B (Ollama)"
     provider: openai

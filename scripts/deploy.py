@@ -26,12 +26,12 @@ def deployment_errors(services):
         errors.append("Set AI_MODELS_CONFIG_PATH to the YAML model configuration path")
     has_provider_credential = any(
         (ai.get(key) or "").strip()
-        for key in ("AI_GEMINI_API_KEY", "AI_OPENAI_API_KEY", "AI_OPENAI_BASE_URL", "AI_QWEN_BASE_URL")
+        for key in ("AI_GEMINI_API_KEY", "AI_GPT_API_KEY", "AI_OPENAI_API_KEY", "AI_OPENAI_BASE_URL", "AI_QWEN_BASE_URL")
     )
     if not has_provider_credential:
         errors.append(
             "Set at least one model provider credential or endpoint "
-            "(AI_GEMINI_API_KEY, AI_OPENAI_API_KEY, AI_OPENAI_BASE_URL, or AI_QWEN_BASE_URL)"
+            "(AI_GEMINI_API_KEY, AI_GPT_API_KEY, AI_OPENAI_API_KEY, AI_OPENAI_BASE_URL, or AI_QWEN_BASE_URL)"
         )
     if (ai.get("AI_QWEN_BASE_URL") or "").strip() and "model-server" in ai["AI_QWEN_BASE_URL"]:
         errors.append("Set AI_QWEN_BASE_URL to a reachable model endpoint")
