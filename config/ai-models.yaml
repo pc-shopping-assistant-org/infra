@@ -45,6 +45,17 @@ models:
       supported_modes: ["off", "on"]
       default_mode: "on"
 
+  - id: qwen3-8b-qlora-v2
+    label: "Qwen3:8b-QLoraV2"
+    provider: openai
+    model_name: qwen3:8b-qlorav2
+    base_url_env: AI_QWEN_BASE_URL
+    api_key_env: AI_QWEN_API_KEY
+    api_key_optional: false
+    max_output_tokens: 4096
+    context_window: 16384
+    timeout_seconds: 180
+
   - id: qwen3.5-9b-ollama
     label: "Qwen 3.5 9B (Ollama)"
     provider: openai
