@@ -30,16 +30,20 @@ models:
       supported_modes: [minimal, low, medium, high]
       default_mode: low
 
-  # OpenAI schedules retirement of this model on 2027-01-14.
-  - id: gpt-4.1-mini
-    label: "GPT-4.1 Mini"
+  - id: gpt-6-luna
+    label: "Qwen3:8b-QLoraV2"
     provider: openai
-    model_name: gpt-4.1-mini
+    model_name: gpt-6-luna
     base_url: https://api.openai.com/v1
     api_key_env: AI_GPT_API_KEY
     max_output_tokens: 4096
-    context_window: 1047576
+    context_window: 1050000
     timeout_seconds: 60
+    # Keep tool calling compatible with both Responses and Chat Completions.
+    thinking:
+      strategy: openai_reasoning
+      supported_modes: ["off"]
+      default_mode: "off"
 
   - id: qwen3.5-9b-ollama
     label: "Qwen 3.5 9B (Ollama)"
@@ -55,4 +59,3 @@ models:
       strategy: ollama_think
       supported_modes: [off, on]
       default_mode: off
-
