@@ -39,11 +39,11 @@ models:
     max_output_tokens: 4096
     context_window: 1050000
     timeout_seconds: 60
-    # Keep tool calling compatible with both Responses and Chat Completions.
+    # The OpenAI adapter maps "on" to medium reasoning on the Responses API.
     thinking:
       strategy: openai_reasoning
-      supported_modes: ["off"]
-      default_mode: "off"
+      supported_modes: ["off", "on"]
+      default_mode: "on"
 
   - id: qwen3.5-9b-ollama
     label: "Qwen 3.5 9B (Ollama)"
